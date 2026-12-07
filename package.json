@@ -1,6 +1,6 @@
 {
   "name": "@anoopsingh12/ghostrender",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A dev-only React hook that detects and reports unnecessary component re-renders with zero production overhead.",
   "main": "./dist/cjs/index.js",
   "module": "./dist/esm/index.js",
@@ -18,11 +18,10 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && tsc -p tsconfig.types.json",
+    "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && tsc -p tsconfig.types.json && node -e \"require('fs').writeFileSync('dist/esm/package.json', JSON.stringify({type:'module'},null,2)+'\\n')\"",
     "build:watch": "tsc -p tsconfig.esm.json --watch",
     "test": "jest --passWithNoTests",
     "test:watch": "jest --watch",
-    "lint": "eslint src --ext .ts,.tsx",
     "prepublishOnly": "npm run build && npm test"
   },
   "keywords": [

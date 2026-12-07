@@ -15,39 +15,20 @@
  */
 
 import { useEffect, useRef } from 'react';
-import type { UseGhostRenderOptions, UseGhostRenderResult, PropsOrState } from './types';
-import { shallowEqual, computeDelta } from './shallowEqual';
+import type { UseGhostRenderOptions, UseGhostRenderResult, PropsOrState, RenderDelta } from './types';
+import { shallowEqual, computeDelta, structurallyEqual } from './shallowEqual';
 import { reportUnnecessaryRender } from './reporter';
 
 // ── Environment detection ──────────────────────────────────────────────────
 //
-// Support both CRA/webpack (process.env.NODE_ENV) and Vite
-// (import.meta.env.MODE). The conditional below is evaluated at
-// build-time by most bundlers, enabling full tree-shaking of this
-// module in production builds.
+// Evaluated statically where bundlers replace `process.env.NODE_ENV` with
+// `"production"`, enabling dead-code elimination of the dev implementation
+// without using `new Function` / `eval` (CSP-safe).
 
-function isDevEnvironment(): boolean {
-  // Vite-style: access import.meta.env.MODE at runtime via indirect eval so
-  // the CJS TypeScript compiler never sees the static `import.meta` syntax.
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
-    const getMeta = new Function('return import.meta') as () => { env?: { MODE?: string } } | undefined;
-    const meta = getMeta();
-    if (meta?.env?.MODE) {
-      return meta.env.MODE !== 'production';
-    }
-  } catch {
-    // CJS / older environments don't support import.meta — fall through
-  }
-  // Node / webpack / CRA / Next.js
-  if (typeof process !== 'undefined' && process.env?.NODE_ENV) {
-    return process.env.NODE_ENV !== 'production';
-  }
-  // Unknown environment — assume dev to be safe
-  return true;
-}
-
-const IS_DEV = isDevEnvironment();
+const IS_DEV =
+  typeof process !== 'undefined' &&
+  Boolean(process.env) &&
+  process.env.NODE_ENV !== 'production';
 
 // ── Production no-op ───────────────────────────────────────────────────────
 
@@ -63,17 +44,55 @@ function useGhostRenderNoop(_options: UseGhostRenderOptions): UseGhostRenderResu
 
 // ── Development implementation ─────────────────────────────────────────────
 
+function setOwnProp(target: PropsOrState, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
 /** Merges props and state into a single flat snapshot for comparison. */
 function buildSnapshot(
-  props?: PropsOrState,
-  state?: PropsOrState
+  props?: PropsOrState | undefined,
+  state?: PropsOrState | undefined
 ): PropsOrState {
-  return {
-    ...(props ?? {}),
-    ...(state ? Object.fromEntries(
-      Object.entries(state).map(([k, v]) => [`__state__${k}`, v])
-    ) : {}),
-  };
+  const snapshot: PropsOrState = {};
+  if (props) {
+    for (const key of Object.keys(props)) {
+      setOwnProp(snapshot, key, props[key]);
+    }
+  }
+  if (state) {
+    for (const key of Object.keys(state)) {
+      setOwnProp(snapshot, `__state__${key}`, state[key]);
+    }
+  }
+  return snapshot;
+}
+
+/**
+ * Evaluates whether a re-render is unnecessary and computes the delta.
+ * Returns `isUnnecessary: true` when either all values are `Object.is`-equal
+ * (empty delta) or only object/function references changed while remaining
+ * structurally equivalent (non-empty delta).
+ */
+function analyzeRender(
+  prev: PropsOrState,
+  next: PropsOrState
+): { isUnnecessary: boolean; delta: RenderDelta } {
+  if (shallowEqual(prev, next)) {
+    return { isUnnecessary: true, delta: {} };
+  }
+
+  const delta = computeDelta(prev, next);
+  const deltaEntries = Object.values(delta);
+  const isUnnecessary =
+    deltaEntries.length > 0 &&
+    deltaEntries.every(({ prev: p, next: n }) => structurallyEqual(p, n));
+
+  return { isUnnecessary, delta };
 }
 
 /** Development implementation — full tracking logic. */
@@ -86,29 +105,34 @@ function useGhostRenderDev(options: UseGhostRenderOptions): UseGhostRenderResult
     silent = false,
   } = options;
 
-  // Persistent refs — do NOT cause re-renders themselves
+  // Persistent refs — mutated only in useEffect so render stays pure & StrictMode-safe
   const prevSnapshotRef = useRef<PropsOrState | null>(null);
   const renderCountRef = useRef<number>(0);
   const unnecessaryCountRef = useRef<number>(0);
 
-  // Increment on every render (runs synchronously during render phase)
-  renderCountRef.current += 1;
-  const currentRender = renderCountRef.current;
-
+  const currentRender = renderCountRef.current + 1;
   const currentSnapshot = buildSnapshot(props, state);
 
-  // Skip comparison on the very first render — there is no "previous" yet
+  let isUnnecessary = false;
+  let delta: RenderDelta = {};
+
+  // Skip comparison on the very first committed render — there is no "previous" yet
   if (prevSnapshotRef.current !== null) {
-    const prev = prevSnapshotRef.current;
-    const isUnnecessary = shallowEqual(prev, currentSnapshot);
+    const analysis = analyzeRender(prevSnapshotRef.current, currentSnapshot);
+    isUnnecessary = analysis.isUnnecessary;
+    delta = analysis.delta;
+  }
+
+  const nextUnnecessaryCount = unnecessaryCountRef.current + (isUnnecessary ? 1 : 0);
+
+  // Commit ref updates and fire side effects post-commit so React 18 StrictMode
+  // double-renders and aborted concurrent renders never produce false positives.
+  useEffect(() => {
+    renderCountRef.current = currentRender;
+    unnecessaryCountRef.current = nextUnnecessaryCount;
+    prevSnapshotRef.current = currentSnapshot;
 
     if (isUnnecessary) {
-      unnecessaryCountRef.current += 1;
-
-      // Delta is empty for a truly unnecessary render; compute anyway
-      // so that the reporter can surface any reference-inequality details
-      const delta = computeDelta(prev, currentSnapshot);
-
       if (!silent) {
         reportUnnecessaryRender(componentName, delta, currentRender);
       }
@@ -117,16 +141,11 @@ function useGhostRenderDev(options: UseGhostRenderOptions): UseGhostRenderResult
         onUnnecessaryRender(componentName, delta);
       }
     }
-  }
-
-  // Update snapshot AFTER comparison so the next render has the latest
-  // values. We use useEffect with a layout-like approach but keep it
-  // synchronous in the render phase for accuracy.
-  prevSnapshotRef.current = currentSnapshot;
+  });
 
   return {
-    renderCount: renderCountRef.current,
-    unnecessaryRenderCount: unnecessaryCountRef.current,
+    renderCount: currentRender,
+    unnecessaryRenderCount: nextUnnecessaryCount,
   };
 }
 

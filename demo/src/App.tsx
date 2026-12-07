@@ -487,15 +487,34 @@ function GhostLogPanel({ entries }: { entries: LogEntry[] }) {
 // ─────────────────────────────────────────────────────────────
 // Code Snippet
 // ─────────────────────────────────────────────────────────────
+const CODE_TOKEN_RE =
+  /(\/\/[^\n]*|'[^']*'|\b(?:import|from|export|const|function|return|interface)\b|\b(?:useGhostRender|useCallback|useMemo|memo|useState|useEffect)\b|[{}()[\]])/g
+
 function CodeSnippet({ code }: { code: string }) {
-  const html = code
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/(\/\/[^\n]*)/g,    '<span class="cm">$1</span>')
-    .replace(/\b(import|from|export|const|function|return|interface)\b/g, '<span class="kw">$1</span>')
-    .replace(/\b(useGhostRender|useCallback|useMemo|memo|useState|useEffect)\b/g, '<span class="fn">$1</span>')
-    .replace(/'([^']*)'/g,       "<span class=\"str\">'$1'</span>")
-    .replace(/([{}()[\]])/g,     '<span class="br">$1</span>')
-  return <div className="code-block" dangerouslySetInnerHTML={{ __html: html }} />
+  const parts: React.ReactNode[] = []
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  CODE_TOKEN_RE.lastIndex = 0
+  while ((match = CODE_TOKEN_RE.exec(code)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(code.slice(lastIndex, match.index))
+    }
+    const token = match[0]
+    let cls = 'br'
+    if (token.startsWith('//')) cls = 'cm'
+    else if (token.startsWith("'")) cls = 'str'
+    else if (/^(import|from|export|const|function|return|interface)$/.test(token)) cls = 'kw'
+    else if (/^(useGhostRender|useCallback|useMemo|memo|useState|useEffect)$/.test(token)) cls = 'fn'
+
+    parts.push(<span key={match.index} className={cls}>{token}</span>)
+    lastIndex = CODE_TOKEN_RE.lastIndex
+  }
+  if (lastIndex < code.length) {
+    parts.push(code.slice(lastIndex))
+  }
+
+  return <div className="code-block">{parts}</div>
 }
 
 // ─────────────────────────────────────────────────────────────

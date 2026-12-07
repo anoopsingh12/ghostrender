@@ -27,30 +27,30 @@ export interface UseGhostRenderOptions {
   /**
    * Current props snapshot. Pass `props` directly.
    */
-  props?: PropsOrState;
+  props?: PropsOrState | undefined;
 
   /**
    * Current state snapshot. Pass your state object or
    * individual state values as a plain object.
    */
-  state?: PropsOrState;
+  state?: PropsOrState | undefined;
 
   /**
    * Optional callback invoked on every unnecessary re-render.
    * Receives the component name and the computed delta.
    * Useful for custom telemetry / test assertions.
    */
-  onUnnecessaryRender?: (
+  onUnnecessaryRender?: ((
     componentName: string,
     delta: RenderDelta
-  ) => void;
+  ) => void) | undefined;
 
   /**
    * Suppress the default console warning.
    * Pair with `onUnnecessaryRender` for fully custom output.
    * @default false
    */
-  silent?: boolean;
+  silent?: boolean | undefined;
 }
 
 /** The value returned by `useGhostRender`. */

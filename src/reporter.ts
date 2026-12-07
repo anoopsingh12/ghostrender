@@ -28,12 +28,18 @@ function formatValue(val: unknown): string {
   if (val === undefined) return 'undefined';
   if (typeof val === 'function') return `[Function: ${val.name || 'anonymous'}]`;
   if (typeof val === 'object') {
+    if (Array.isArray(val) && val.length > 50) {
+      return `[Array(${val.length})]`;
+    }
     try {
       const str = JSON.stringify(val);
-      return str.length > 80 ? str.slice(0, 77) + '...' : str;
+      if (typeof str === 'string') {
+        return str.length > 80 ? str.slice(0, 77) + '...' : str;
+      }
     } catch {
-      return Object.prototype.toString.call(val);
+      // fall through to toString
     }
+    return Object.prototype.toString.call(val);
   }
   return String(val);
 }
@@ -56,11 +62,13 @@ export function reportUnnecessaryRender(
 
   // ── Header ────────────────────────────────────────────────
   console.groupCollapsed(
-    `%c GhostRender %c Unnecessary re-render detected in %c<${componentName}>%c (render #${renderCount})`,
+    '%c GhostRender %c Unnecessary re-render detected in %c<%s>%c (render #%d)',
     STYLES.badge,
     STYLES.label,
     STYLES.component,
-    STYLES.reset
+    componentName,
+    STYLES.reset,
+    renderCount
   );
 
   if (hasDelta) {
@@ -74,12 +82,15 @@ export function reportUnnecessaryRender(
     for (const key of deltaKeys) {
       const { prev, next } = delta[key];
       console.log(
-        `  %c${key}%c: %c${formatValue(prev)}%c → %c${formatValue(next)}`,
+        '  %c%s%c: %c%s%c → %c%s',
         STYLES.key,
+        key,
         STYLES.arrow,
         STYLES.value,
+        formatValue(prev),
         STYLES.arrow,
-        STYLES.value
+        STYLES.value,
+        formatValue(next)
       );
     }
   } else {
